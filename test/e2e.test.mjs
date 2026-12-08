@@ -76,7 +76,7 @@ test('mock Pi end to end: play 10 with the keyboard, buy a Human Check, get 20 v
     await waitFor(`document.querySelector('#progress')?.textContent === 'Text ${i} of 10'`, `text ${i}`);
     await key('h');
     await waitFor(`!!document.querySelector('.feedback')`, `feedback ${i}`);
-    assert.match(await js(`document.querySelector('#live').textContent`), /wrote this/);
+    await waitFor(`/wrote this/.test(document.querySelector('#live').textContent)`, `live announcement ${i}`); // set 60 ms later
     await key('n');
   }
   await waitFor(`document.querySelector('h1')?.textContent === 'Done for today'`, 'end screen');
