@@ -37,11 +37,14 @@ const fixSpacing = (s) => s.replace(/\s+([,.;:!?%)\]])/g, '$1').replace(/([(\[])
 
 // Texts a player could classify without reading: links, markdown, self-identified AI, signatures, glued words.
 export function trivial(text) {
-  return /https?:\/\/|www\.|[*#`|_]{1,}|^\s*[-•]\s|\bas an ai\b|\bai language model\b|\bI am an AI\b|\bI'm an AI\b|\bDr\.?\s*[A-Z][a-z]|\[\d+\]/i.test(text)
-    || /[a-z]{2}[A-Z][a-z]/.test(text);
+  return /https?:\/\/|www\.|[*#`|_]{1,}|^\s*[-•]\s|\bas an ai\b|\bai language model\b|\bI am an AI\b|\bI'm an AI\b|\[\d+\]/i.test(text)
+    || /\bDr\.?\s+[A-Z][a-z]/.test(text) // doctor signatures
+    || /[a-z]{2}[A-Z][a-z]/.test(text) // words glued together by the corpus
+    || /[\u0250-\u02ff]/.test(text); // IPA pronunciation guides (Wikipedia leads)
 }
 
-function loadHuman() {
+// rank(qid): 0 = already has an AI answer, 1 = still to do, 2 = gave up after 3 tries.
+function loadHuman(rank) {
   const out = [];
   for (const split of Object.keys(PER_SPLIT)) {
     const cands = [];
@@ -56,7 +59,7 @@ function loadHuman() {
       if (n < 40 || n > 120 || words(q) > 25 || trivial(text)) continue;
       cands.push({ qid: hash(split + fullQ).slice(0, 12), split, question: q, fullQuestion: fullQ, text, words: n });
     }
-    cands.sort((a, b) => (a.qid < b.qid ? -1 : 1)); // deterministic pick
+    cands.sort((a, b) => rank(a.qid) - rank(b.qid) || (a.qid < b.qid ? -1 : 1)); // deterministic, keeps finished pairs
     out.push(...cands.slice(0, PER_SPLIT[split]));
   }
   return out;
@@ -84,9 +87,6 @@ async function generate(model, batch) {
 
 async function main() {
   mkdirSync(workDir, { recursive: true });
-  const human = loadHuman();
-  const counts = Object.fromEntries(Object.keys(PER_SPLIT).map((s) => [s, human.filter((h) => h.split === s).length]));
-  console.log('human candidates picked:', human.length, counts);
   const progressFile = `${workDir}/ai-answers.jsonl`;
   const done = new Map();
   const tries = new Map();
@@ -97,6 +97,9 @@ async function main() {
       tries.set(r.qid, (tries.get(r.qid) || 0) + 1);
     }
   }
+  const human = loadHuman((qid) => (done.has(qid) ? 0 : (tries.get(qid) || 0) < 3 ? 1 : 2));
+  const counts = Object.fromEntries(Object.keys(PER_SPLIT).map((s) => [s, human.filter((h) => h.split === s).length]));
+  console.log('human candidates picked:', human.length, counts);
   let todo = human.filter((h) => !done.has(h.qid) && (tries.get(h.qid) || 0) < 3);
   console.log('AI answers done:', done.size, 'to generate:', todo.length);
   const models = [...MODELS];
