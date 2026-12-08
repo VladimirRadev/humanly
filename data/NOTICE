@@ -1,0 +1,6 @@
+data/bank.json
+- Items with "label": "human" are answers from the Human ChatGPT Comparison Corpus (HC3), Guo et al. 2023,
+  arXiv:2301.07597, https://huggingface.co/datasets/Hello-SimpleAI/HC3, licensed CC BY-SA 4.0 (each item's
+  "licence" field names the upstream source). Changes: whitespace, spacing before punctuation and quote marks
+  were normalised. This selection is shared under CC BY-SA 4.0.
+- Items with "label": "ai" were generated for Humanly in December 2026 by the model named in their "model" field.

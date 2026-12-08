@@ -9,9 +9,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [rawDir, workDir] = process.argv.slice(2);
 if (!rawDir || !workDir) throw new Error('usage: build-bank.mjs <hc3-raw-dir> <work-dir>');
 const KEY = process.env.OPENROUTER_API_KEY;
-const MODELS = ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'meta/muse-ember-1.1:free'];
+// The two Google Gemma free models answered 429 "rate-limited upstream" on every try (9 Dec 2026).
+const MODELS = ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
 const PER_SPLIT = { open_qa: 55, wiki_csai: 55, finance: 55, medicine: 55 };
-const BATCH = 8;
+const BATCH = 10;
 const PAUSE_MS = 8000; // free models allow 20 requests/minute; stay well under it
 const LICENCE = {
   open_qa: 'HC3 (CC BY-SA 4.0); source WikiQA (Microsoft, custom research licence)',
@@ -65,11 +66,12 @@ async function generate(model, batch) {
   const list = batch.map((h, i) => `${i + 1}. [about ${h.words} words; write as ${STYLE[h.split]}] ${h.fullQuestion}`).join('\n');
   const prompt = `Answer each question below.\nRules: one paragraph per answer; plain text only; no markdown, lists, headings or links; never mention being an AI; keep each answer close to its target length in words.\nReturn only JSON in this form: {"answers": ["answer 1", "answer 2", ...]} with exactly ${batch.length} answers in the same order.\n\n${list}`;
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    signal: AbortSignal.timeout(240000),
     method: 'POST',
     headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', 'X-Title': 'Humanly content bank' },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.9 }),
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.9, reasoning: { effort: 'low', exclude: true } }),
   });
-  const body = await res.text();
+  const body = await res.text().catch(() => '');
   if (!res.ok) return { error: res.status, detail: body.slice(0, 300), reset: res.headers.get('x-ratelimit-reset') };
   let data;
   try { data = JSON.parse(body); } catch { return { error: 'bad-json' }; }
@@ -106,7 +108,7 @@ async function main() {
     const model = models[m++ % models.length];
     const batch = todo.slice(0, BATCH);
     requests++;
-    const r = await generate(model, batch);
+    const r = await generate(model, batch).catch((e) => ({ error: e.name || 'fetch-failed' }));
     if (r.error) {
       console.log(`model ${model}: error ${r.error} ${r.detail || ''}`);
       if (r.error === 429 && /per-day|daily/i.test(r.detail || '')) {
