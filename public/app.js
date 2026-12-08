@@ -116,7 +116,7 @@ async function play(main) {
     const area = h('div', {}, choices);
     main.replaceChildren(
       h('h1', {}, t('whoWrote')),
-      h('section', { class: 'card', 'aria-labelledby': 'progress' },
+      h('section', { class: 'card', id: 'item', tabindex: '-1', 'aria-labelledby': 'progress' },
         h('p', { id: 'progress', class: 'muted' }, t('progress', { n: idx + 1, total: day.items.length })),
         it.question && h('p', { class: 'question' }, t('answerTo', { q: it.question })),
         h('blockquote', {}, it.text)),
@@ -124,6 +124,7 @@ async function play(main) {
       h('p', { class: 'muted' }, t('keyHint')),
     );
     keys = { h: () => answer('human'), a: () => answer('ai') };
+    if (main.contains(document.activeElement) || document.activeElement === document.body) $('#item').focus(); // screen readers read the new text
     let busy = false;
 
     async function answer(guess) {
@@ -160,7 +161,7 @@ async function play(main) {
     const copyMsg = h('p', { role: 'status' });
     const bonus = h('section', { 'aria-labelledby': 'bonus' });
     main.replaceChildren(
-      h('h1', {}, t('doneTitle')),
+      h('h1', { id: 'done', tabindex: '-1' }, t('doneTitle')),
       h('section', { class: 'card' },
         h('p', { class: 'stat' }, `${day.score}/${day.items.length}`),
         h('p', {}, t('score', { score: day.score, total: day.items.length })),
@@ -179,6 +180,7 @@ async function play(main) {
       h('section', { class: 'card' }, h('h2', {}, t('ctaTitle')), h('p', {}, t('ctaText')), h('a', { class: 'btn', href: '#/checks' }, t('ctaButton'))),
     );
     keys = {};
+    if (document.activeElement === document.body) $('#done').focus();
     say(t('score', { score: day.score, total: day.items.length }));
     loadBonus(bonus);
   }

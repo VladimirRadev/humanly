@@ -33,7 +33,7 @@ footer { padding: 16px 0 32px; }
 footer a { color: var(--muted); }
 
 main { max-width: 40rem; margin: 0 auto; padding: 16px 12px; }
-main:focus, main:focus-visible { outline: none; }
+main:focus, main:focus-visible, [tabindex="-1"]:focus { outline: none; }
 h1 { font-size: 1.5rem; margin: .2em 0 .5em; }
 h2 { font-size: 1.2rem; margin: 1.5em 0 .5em; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 12px 0; }
