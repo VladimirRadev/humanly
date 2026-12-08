@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Humanly: Real or AI?</title>
+  <meta name="description" content="A 2-minute daily game: verified humans decide whether 10 short texts were written by a human or an AI.">
+  <meta name="theme-color" content="#0b5d4b">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://sdk.minepi.com/pi-sdk.js" defer></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" id="skip"></a>
+  <header>
+    <div class="bar">
+      <a class="brand" href="#/play"><img src="/logo.svg" alt="" width="28" height="28"><span id="brand"></span></a>
+      <div class="tools">
+        <button type="button" id="size" aria-label=""><span aria-hidden="true">A+</span></button>
+        <button type="button" id="font" aria-pressed="false"></button>
+      </div>
+    </div>
+    <nav aria-label="Main"><ul id="nav"></ul></nav>
+  </header>
+  <main id="main" tabindex="-1"><p id="boot">Loading…</p></main>
+  <div id="live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <footer><ul id="foot"></ul></footer>
+  <noscript>Humanly needs JavaScript.</noscript>
+</body>
+</html>

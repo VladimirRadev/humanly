@@ -60,6 +60,7 @@ function reveal(item, guess, stats) {
     label: item.label,
     source: item.label === 'ai' ? `AI: written by ${item.model} on ${item.date}` : `Human: answer from the HC3 corpus (${SPLIT[split] || split})`,
     pct: pct(c, n),
+    n,
   };
 }
 
@@ -163,7 +164,7 @@ const routes = {
     const days = [];
     for (let d = today(), i = 0; i < 14; i++, d = prevDay(d)) days.push(d);
     const all = await Promise.all(days.map((d) => store().get(`stats/${d}`, { type: 'json' })));
-    return { days: days.map((day, i) => ({ day, ...summarize(all[i]) })), bank: BANK.length };
+    return { days: days.map((day, i) => ({ day, ...summarize(all[i]) })), bank: BANK.length, models: [...new Set(BANK.map((i) => i.model).filter(Boolean))] };
   },
 
   async 'POST /checks'({ body, user }) {

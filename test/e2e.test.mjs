@@ -1,0 +1,111 @@
+// End to end with the mock Pi: the dev server plus headless Chrome over the DevTools protocol.
+// Plays the daily round with the keyboard, buys a Human Check, lets 20 other users vote through
+// the API and waits for the owner's page to show the result. Skipped when Chrome is not found.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TEXT } from './helpers.mjs';
+
+const chrome = process.env.CHROME_BIN || ['google-chrome', 'chromium', 'chromium-browser'].map((c) => {
+  try { return execFileSync('which', [c]).toString().trim(); } catch { return null; }
+}).find(Boolean);
+
+const procs = [];
+after(() => procs.forEach((p) => p.kill()));
+
+function start(cmd, args, env, pattern) {
+  const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  procs.push(p);
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const onData = (d) => {
+      out += d;
+      const m = pattern.exec(out);
+      if (m) resolve(m[1]);
+    };
+    p.stdout.on('data', onData);
+    p.stderr.on('data', onData);
+    p.on('exit', (code) => reject(new Error(`${cmd} exited ${code}: ${out}`)));
+  });
+}
+
+async function cdp(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let seq = 0;
+  const pending = new Map();
+  const errors = [];
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    const p = pending.get(m.id);
+    if (p) { pending.delete(m.id); m.error ? p.j(new Error(m.error.message)) : p.r(m.result); }
+  };
+  const send = (method, params = {}, sessionId) => new Promise((r, j) => {
+    pending.set(++seq, { r, j });
+    ws.send(JSON.stringify({ id: seq, method, params, sessionId }));
+  });
+  return { ws, send, errors };
+}
+
+test('mock Pi end to end: play 10 with the keyboard, buy a Human Check, get 20 votes', { skip: !chrome && 'Chrome not found', timeout: 180000 }, async () => {
+  const port = await start('node', ['dev/server.mjs'], { PORT: '0', MOCK_PI: '1', BLOBS_DIR: mkdtempSync(join(tmpdir(), 'humanly-e2e-')) }, /localhost:(\d+)\//);
+  const base = `http://localhost:${port}`;
+  const wsUrl = await start(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${mkdtempSync(join(tmpdir(), 'humanly-chrome-'))}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], {}, /(ws:\/\/\S+)/);
+  const { ws, send, errors } = await cdp(wsUrl);
+  after(() => ws.close());
+
+  const owner = `owner${Date.now() % 1e6}`;
+  const { targetId } = await send('Target.createTarget', { url: `${base}/?mockUser=${owner}#/play` });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  await send('Runtime.enable', {}, sessionId);
+  const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+  const waitFor = async (expression, what, ms = 20000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 150))) if (await js(expression)) return;
+    throw new Error(`timed out waiting for ${what}; page text: ${await js('document.body.innerText')}`);
+  };
+  const key = async (k) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, text: type === 'keyDown' ? k : undefined }, sessionId);
+  };
+
+  // 1. The daily round, keyboard only: H answers "Human", N goes to the next text.
+  for (let i = 1; i <= 10; i++) {
+    await waitFor(`document.querySelector('#progress')?.textContent === 'Text ${i} of 10'`, `text ${i}`);
+    await key('h');
+    await waitFor(`!!document.querySelector('.feedback')`, `feedback ${i}`);
+    assert.match(await js(`document.querySelector('#live').textContent`), /wrote this/);
+    await key('n');
+  }
+  await waitFor(`document.querySelector('h1')?.textContent === 'Done for today'`, 'end screen');
+  const end = await js('document.body.innerText');
+  assert.match(end, /Your score: \d+ of 10/);
+  assert.match(end, /Today's Human Index: \d+%/);
+  assert.match(end, /Humanly \d{4}-\d{2}-\d{2}: \d+\/10/);
+
+  // 2. Buy a Human Check through the mock payment flow.
+  await js(`location.hash = '#/checks'`);
+  await waitFor(`!!document.querySelector('textarea')`, 'check form');
+  await js(`(() => { const t = document.querySelector('textarea'); t.value = ${JSON.stringify(TEXT)}; t.dispatchEvent(new Event('input')); document.querySelector('form').requestSubmit(); })()`);
+  await waitFor(`document.body.innerText.includes('Collecting votes')`, 'active check');
+
+  // 3. Twenty other verified users vote from the bonus round.
+  const call = async (method, path, body, token) => (await fetch(`${base}/api${path}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: body && JSON.stringify(body) })).json();
+  for (let i = 0; i < 20; i++) {
+    const { token } = await call('POST', '/login', { accessToken: `mock-token:${owner}v${i}` });
+    const { checks } = await call('GET', '/bonus', undefined, token);
+    assert.equal(checks.length, 1);
+    assert.deepEqual(await call('POST', '/vote', { checkId: checks[0].id, vote: i % 4 ? 'human' : 'ai' }, token), { ok: true });
+  }
+
+  // 4. The owner's page refreshes itself (every 10 s) and shows the result.
+  await waitFor(`document.body.innerText.includes('20 of 20 votes')`, 'final votes', 25000);
+  assert.match(await js('document.body.innerText'), /Done[\s\S]*75% said it reads human-written \(15 human, 5 AI\)/);
+
+  // 5. The Human Index page shows today's numbers.
+  await js(`location.hash = '#/index'`);
+  await waitFor(`/\\d+%/.test(document.querySelector('.stat')?.textContent || '')`, 'human index');
+  assert.deepEqual(errors, []);
+});
