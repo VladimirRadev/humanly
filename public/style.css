@@ -26,16 +26,19 @@ header { background: var(--card); border-bottom: 1px solid var(--line); }
 .tools { display: flex; gap: 6px; }
 .tools button { min-height: 44px; min-width: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .85rem; }
 .tools button[aria-pressed="true"] { border-color: var(--brand); outline: 2px solid var(--brand); }
-nav ul, footer ul { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 0 auto; padding: 4px 12px 8px; max-width: 40rem; }
-nav a { display: inline-block; padding: 8px 2px; color: var(--muted); text-decoration: none; font-weight: 600; }
+nav ul, footer ul { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0 auto; padding: 4px 12px 8px; max-width: 40rem; }
+nav a { display: inline-block; padding: 8px 0; color: var(--muted); text-decoration: none; font-weight: 600; font-size: .95rem; }
 nav a[aria-current="page"] { color: var(--ink); border-bottom: 3px solid var(--brand); }
 footer { padding: 16px 0 32px; }
 footer a { color: var(--muted); }
 
-main { max-width: 40rem; margin: 0 auto; padding: 16px 12px; outline: none; }
+main { max-width: 40rem; margin: 0 auto; padding: 16px 12px; }
+main:focus, main:focus-visible { outline: none; }
 h1 { font-size: 1.5rem; margin: .2em 0 .5em; }
 h2 { font-size: 1.2rem; margin: 1.5em 0 .5em; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 12px 0; }
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
 .muted { color: var(--muted); }
 .question { color: var(--muted); font-size: .95rem; margin: 0 0 8px; }
 blockquote { margin: 0; font-size: 1.1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -62,7 +65,7 @@ th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--line
 td.num, th.num { text-align: right; }
 .badge { display: inline-block; font-size: .85rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
 .alert { border-left: 6px solid var(--bad); }
-.mock { position: fixed; bottom: 8px; right: 8px; background: #8a3412; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: .8rem; }
+.mock { text-align: center; margin: 0 0 16px; background: #8a3412; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: .8rem; }
 @media (prefers-reduced-motion: no-preference) {
   .card { animation: in .18s ease-out; }
   @keyframes in { from { opacity: 0; transform: translateY(4px); } }

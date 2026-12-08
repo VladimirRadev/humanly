@@ -6,7 +6,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "MOCK_PI=1 node dev/server.mjs",
+    "dev": "MOCK_PI=1 node --env-file-if-exists=.env dev/server.mjs",
     "test": "node --test test/*.test.mjs",
     "build-bank": "node scripts/build-bank.mjs"
   },

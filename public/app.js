@@ -164,7 +164,7 @@ async function play(main) {
       h('section', { class: 'card' },
         h('p', { class: 'stat' }, `${day.score}/${day.items.length}`),
         h('p', {}, t('score', { score: day.score, total: day.items.length })),
-        h('p', {}, t('streak', { n: day.streak })),
+        h('p', {}, day.streak === 1 ? t('streak1') : t('streak', { n: day.streak })),
         day.humanIndex != null && h('p', {}, h('strong', {}, t('humanIndexToday', { pct: day.humanIndex }))),
         h('p', { class: 'muted' }, t('humanIndexHelp')),
         h('p', { class: 'muted' }, t('comeBack'))),

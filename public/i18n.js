@@ -36,7 +36,8 @@ const en = {
 
   doneTitle: 'Done for today',
   score: 'Your score: {score} of {total}',
-  streak: 'Streak: {n} day(s) in a row',
+  streak1: 'Streak: 1 day. Come back tomorrow to make it 2.',
+  streak: 'Streak: {n} days in a row',
   humanIndexToday: "Today's Human Index: {pct}%",
   humanIndexHelp: 'The share of all answers today that were right, across every verified human who played.',
   comeBack: 'A new set of 10 texts arrives every day at 00:00 UTC.',
