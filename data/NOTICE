@@ -1,6 +1,20 @@
-data/bank.json
-- Items with "label": "human" are answers from the Human ChatGPT Comparison Corpus (HC3), Guo et al. 2023,
-  arXiv:2301.07597, https://huggingface.co/datasets/Hello-SimpleAI/HC3, licensed CC BY-SA 4.0 (each item's
-  "licence" field names the upstream source). Changes: whitespace, spacing before punctuation and quote marks
-  were normalised. This selection is shared under CC BY-SA 4.0.
-- Items with "label": "ai" were generated for Humanly in December 2026 by the model named in their "model" field.
+Humanly content bank (data/bank.json): sources and licences
+
+Every item has these fields: "label" (human or ai), "source", "licence", "credit", "url", "model", "date".
+
+Human-written texts (label "human"), all written before ChatGPT existed (November 2022):
+- 165 answers from Stack Exchange sites (Seasoned Advice, Travel, Gardening & Landscaping, Pets, Bicycles,
+  Personal Finance & Money, The Great Outdoors, Home Improvement), written before 1 January 2020 and last edited
+  before 1 November 2022. Each item names its author ("credit"), its licence (CC BY-SA 2.5, 3.0 or 4.0, as
+  Stack Exchange states for that post) and the post URL ("url"). Fetched with scripts/fetch-stackexchange.mjs.
+- 55 lead paragraphs of English Wikipedia articles by Wikipedia contributors (CC BY-SA 3.0), taken from the
+  wiki_csai part of the Human ChatGPT Comparison Corpus (HC3), Guo et al. 2023, arXiv:2301.07597,
+  https://huggingface.co/datasets/Hello-SimpleAI/HC3 (CC BY-SA 4.0). Each item names the article ("credit", "url").
+Changes made to the human texts: HTML removed, paragraphs joined, whitespace, quote marks and dashes normalised.
+Each human text is shared under its own licence named in the item. The Stack Exchange and Wikipedia texts are
+not endorsed by their authors.
+
+AI-written texts (label "ai"): generated for Humanly in December 2026 by the free OpenRouter model named in
+"model" on the "date" given, answering the same question at a similar length. No third-party text.
+
+This selection as a whole is shared under CC BY-SA 4.0.
