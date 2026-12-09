@@ -1,7 +1,9 @@
 // Human Check payment flow (U2A) against the fake Pi Platform API: approve -> sign -> complete.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { getStore } from '@netlify/blobs';
 import { setup, TEXT } from './helpers.mjs';
+import { PI_API } from '../dev/fake-pi.mjs';
 
 const t = await setup();
 after(() => t.stop());
@@ -59,7 +61,9 @@ test('wrong uid: nobody can approve or complete a payment that is not theirs', a
   assert.equal((await t.call('POST', '/payments/approve', { paymentId: id }, alice.token)).status, 200);
   const txid = t.fake.sign(id);
   assert.equal((await t.call('POST', '/payments/complete', { paymentId: id, txid }, bob.token)).status, 403);
-  assert.equal(await status(alice, checkId), 'unpaid');
+  assert.equal(piCalls(id, 'complete'), 0);
+  // alice did sign, so her own page finishes her payment with the txid read from Pi
+  assert.equal(await status(alice, checkId), 'active');
 });
 
 test('replayed paymentId: repeats are no-ops and cannot pay for a second check', async () => {
@@ -93,7 +97,10 @@ test('missing or wrong txid is refused and nothing is delivered', async () => {
   t.fake.sign(id);
   const wrong = await t.call('POST', '/payments/complete', { paymentId: id, txid: 'tx_forged' }, alice.token);
   assert.ok(wrong.status >= 400, String(wrong.status));
-  assert.equal(await status(alice, checkId), 'unpaid');
+  assert.equal(piCalls(id, 'complete'), 0);
+  // the real signature exists, so the owner's page completes it with Pi's own txid, never the forged one
+  assert.equal(await status(alice, checkId), 'active');
+  assert.equal(t.fake.payments.get(id).transaction.txid, `tx_${id}`);
 });
 
 test('completing a payment this app never approved is refused', async () => {
@@ -105,23 +112,84 @@ test('completing a payment this app never approved is refused', async () => {
   assert.equal(piCalls(id, 'complete'), 0);
 });
 
-test('an incomplete payment found at sign-in is completed when signed, cancelled when not', async () => {
+test('an incomplete payment is handled only for its owner, only when signed, and never cancelled', async () => {
   const alice = await user('alice6');
+  const bob = await user('bob6');
   const signed = await newCheck(alice);
   const id = pay(alice, signed);
   await t.call('POST', '/payments/approve', { paymentId: id }, alice.token);
   t.fake.sign(id); // the app closed before onReadyForServerCompletion reached the server
-  const r = await t.call('POST', '/payments/incomplete', { paymentId: id });
+  assert.equal((await t.call('POST', '/payments/incomplete', { paymentId: id })).status, 401);
+  assert.equal((await t.call('POST', '/payments/incomplete', { paymentId: id }, bob.token)).status, 403);
+  assert.equal(piCalls(id, 'complete'), 0);
+  const r = await t.call('POST', '/payments/incomplete', { paymentId: id }, alice.token);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.status, 'completed');
   assert.equal(await status(alice, signed), 'active');
 
+  // an approved payment the user has not signed yet: nobody can cancel it through this route
   const unsigned = await newCheck(alice);
   const id2 = pay(alice, unsigned);
-  const r2 = await t.call('POST', '/payments/incomplete', { paymentId: id2 });
-  assert.equal(r2.body.status, 'cancelled');
-  assert.equal(t.fake.payments.get(id2).status.cancelled, true);
+  await t.call('POST', '/payments/approve', { paymentId: id2 }, alice.token);
+  assert.equal((await t.call('POST', '/payments/incomplete', { paymentId: id2 }, bob.token)).status, 403);
+  assert.equal((await t.call('POST', '/payments/incomplete', { paymentId: id2 }, alice.token)).status, 409);
+  assert.equal(t.fake.payments.get(id2).status.cancelled, false);
   assert.equal(await status(alice, unsigned), 'unpaid');
+});
+
+test('a completion lost after Pi confirmed it is recovered, and the check is never paid twice', async () => {
+  const alice = await user('alice8');
+  const checkId = await newCheck(alice);
+  const p1 = pay(alice, checkId);
+  await t.call('POST', '/payments/approve', { paymentId: p1 }, alice.token);
+  const txid = t.fake.sign(p1);
+  // Pi completed the payment, but the function died before the check was updated
+  const done = await t.fake.handle(`${PI_API}/payments/${p1}/complete`, { method: 'POST', headers: { authorization: `Key ${process.env.PI_API_KEY}` }, body: JSON.stringify({ txid }) });
+  assert.equal(done.status, 200);
+  const p2 = pay(alice, checkId); // the check still looked unpaid, so she pays again
+  const r = await t.call('POST', '/payments/approve', { paymentId: p2 }, alice.token);
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(piCalls(p2, 'approve'), 0);
+  assert.equal(await status(alice, checkId), 'active');
+});
+
+test('the owner page recovers a lost completion without a second payment', async () => {
+  const alice = await user('alice9');
+  const checkId = await newCheck(alice);
+  const p1 = pay(alice, checkId);
+  await t.call('POST', '/payments/approve', { paymentId: p1 }, alice.token);
+  t.fake.sign(p1); // signed on chain; onReadyForServerCompletion never reached the server
+  assert.equal(await status(alice, checkId), 'active');
+  assert.equal(piCalls(p1, 'complete'), 1);
+});
+
+test('a cancelled payment does not block paying for the check again', async () => {
+  const alice = await user('alice10');
+  const checkId = await newCheck(alice);
+  const p1 = pay(alice, checkId);
+  await t.call('POST', '/payments/approve', { paymentId: p1 }, alice.token);
+  t.fake.payments.get(p1).status.user_cancelled = true; // she closed the wallet dialog
+  t.fake.payments.get(p1).status.cancelled = true;
+  const p2 = pay(alice, checkId);
+  assert.equal((await t.call('POST', '/payments/approve', { paymentId: p2 }, alice.token)).status, 200);
+  const c = await t.call('POST', '/payments/complete', { paymentId: p2, txid: t.fake.sign(p2) }, alice.token);
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal(await status(alice, checkId), 'active');
+});
+
+test('an active check whose queue entry was lost is queued again on retry', async () => {
+  const alice = await user('alice11');
+  const checkId = await newCheck(alice);
+  const p1 = pay(alice, checkId);
+  await t.call('POST', '/payments/approve', { paymentId: p1 }, alice.token);
+  const txid = t.fake.sign(p1);
+  await t.call('POST', '/payments/complete', { paymentId: p1, txid }, alice.token);
+  const blobs = getStore({ name: 'humanly', consistency: 'strong' });
+  await blobs.delete(`active/${checkId}`); // the index write failed after activation
+  await blobs.delete(`payments/${p1}`);
+  await blobs.setJSON(`payments/${p1}`, { uid: `uid-${alice.name}`, checkId, status: 'approved' });
+  assert.equal((await t.call('POST', '/payments/complete', { paymentId: p1, txid }, alice.token)).status, 200);
+  assert.notEqual(await blobs.get(`active/${checkId}`), null);
 });
 
 test('moderation gates the check before any payment', async () => {

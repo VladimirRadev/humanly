@@ -13,6 +13,9 @@ const local = await startLocal({ dir: process.env.BLOBS_DIR || join(root, '.blob
 const { default: api } = await import('../netlify/functions/api.mjs');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
 const SDK_TAG = '<script src="https://sdk.minepi.com/pi-sdk.js" defer></script>';
+// The "/*" block of public/_headers, the same headers Netlify sends in production.
+const HEADERS = Object.fromEntries((await readFile(join(root, 'public/_headers'), 'utf8')).split('\n')
+  .filter((l) => /^\s+[\w-]+:/.test(l)).map((l) => [l.trim().split(':')[0], l.slice(l.indexOf(':') + 1).trim()]));
 
 async function devPi(req, url, body) {
   const { fake } = local;
@@ -53,10 +56,10 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify(data));
     }
     const file = normalize(join(root, 'public', url.pathname === '/' ? 'index.html' : url.pathname));
-    if (!file.startsWith(join(root, 'public'))) throw Object.assign(new Error('forbidden'), { status: 403 });
+    if (!file.startsWith(join(root, 'public')) || file.endsWith('_headers')) throw Object.assign(new Error('forbidden'), { status: 403 });
     let content = await readFile(file);
     if (file.endsWith('index.html') && MOCK && onLocalhost) content = content.toString().replace(SDK_TAG, '<script src="/__dev/pi-mock.js"></script>');
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    res.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(content);
   } catch (e) {
     res.writeHead(e.status || (e.code === 'ENOENT' ? 404 : 500), { 'content-type': 'text/plain' });

@@ -16,7 +16,6 @@ const MEMO = 'Human Check';
 const VOTES_NEEDED = 20;
 const CHECKS_PER_DAY = 5; // each new check costs one moderation call on a rate-limited free model
 const BY_ID = new Map(BANK.map((i) => [i.id, i]));
-const SPLIT = { open_qa: 'WikiQA', wiki_csai: 'Wikipedia', finance: 'FiQA', medicine: 'Medical Dialog' };
 
 const store = () => getStore({ name: 'humanly', consistency: 'strong' });
 const ID = /^[\w-]{1,128}$/;
@@ -53,19 +52,20 @@ function summarize(stats) {
 
 function reveal(item, guess, stats) {
   const [n, c] = stats?.items?.[item.id] || [0, 0];
-  const split = item.source.replace('hc3/', '');
   return {
     guess,
     correct: guess === item.label,
     label: item.label,
-    source: item.label === 'ai' ? `AI: written by ${item.model} on ${item.date}` : `Human: answer from the HC3 corpus (${SPLIT[split] || split})`,
+    source: item.label === 'ai' ? `AI: written by ${item.model.replace(/:free$/, '')} on ${item.date}` : `Human: ${item.credit}, ${item.licence}`,
+    url: item.url?.replace(/^https:\/\//, '') || null, // shown as plain text: attribution without an external link
     pct: pct(c, n),
     n,
   };
 }
 
 // ---- Pi Platform API ----
-const pi = (path, init = {}) => fetch(`${PI_API}${path}`, { ...init, headers: { Authorization: `Key ${process.env.PI_API_KEY}`, 'Content-Type': 'application/json' } });
+// The timeout keeps a slow Pi answer from outliving the function; a lost answer is recovered by reconcile().
+const pi = (path, init = {}) => fetch(`${PI_API}${path}`, { ...init, headers: { Authorization: `Key ${process.env.PI_API_KEY}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
 
 async function getPayment(paymentId) {
   const r = await pi(`/payments/${encodeURIComponent(paymentId)}`);
@@ -99,14 +99,22 @@ async function finish(p, txid, checkId) {
     const r = await pi(`/payments/${encodeURIComponent(p.identifier)}/complete`, { method: 'POST', body: JSON.stringify({ txid }) });
     if (!r.ok) throw new HttpError(502, 'Pi servers did not confirm the payment, so the check is not active. Please reopen the app.');
   }
-  let activated = false;
-  await update(`checks/${checkId}`, (c) => {
-    activated = c.status === 'unpaid';
-    return activated ? { ...c, status: 'active', paymentId: p.identifier, txid, paidAt: Date.now() } : c;
-  });
-  if (activated) await store().setJSON(`active/${checkId}`, {});
+  const c = await update(`checks/${checkId}`, (c) => (c.status === 'unpaid' ? { ...c, status: 'active', paymentId: p.identifier, txid, paidAt: Date.now() } : c));
+  if (c.status === 'active') await store().setJSON(`active/${checkId}`, {}); // also re-queues after a lost write
   await store().setJSON(`payments/${p.identifier}`, { uid: p.user_uid, checkId, status: 'completed', txid });
   return { status: 'completed' };
+}
+
+// An unpaid check remembers the payment approved for it. If that payment was signed (its answer may
+// have been lost on the way), finish it now; if it was cancelled, forget it. Returns the fresh check.
+async function reconcile(check) {
+  if (check.status !== 'unpaid' || !check.pendingPaymentId) return check;
+  const p = await getPayment(check.pendingPaymentId);
+  if (p.transaction?.txid && !p.status?.cancelled && !p.status?.user_cancelled) await finish(p, p.transaction.txid, check.id);
+  else if (p.status?.cancelled || p.status?.user_cancelled) {
+    await update(`checks/${check.id}`, (c) => (c.pendingPaymentId === p.identifier ? { ...c, pendingPaymentId: null } : c));
+  }
+  return loadCheck(check.id);
 }
 
 // ---- Routes ----
@@ -114,7 +122,7 @@ const routes = {
   async 'POST /login'({ body }) {
     const token = body.accessToken;
     if (typeof token !== 'string' || !token || token.length > 4096) throw new HttpError(400, 'Missing access token.');
-    const r = await fetch(`${PI_API}/me`, { headers: { Authorization: `Bearer ${token}` } });
+    const r = await fetch(`${PI_API}/me`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
     if (r.status === 401) throw new HttpError(401, 'Pi sign-in could not be verified.');
     if (!r.ok) throw new HttpError(502, 'Pi servers did not answer. Please try again.');
     const me = await r.json();
@@ -164,7 +172,7 @@ const routes = {
     const days = [];
     for (let d = today(), i = 0; i < 14; i++, d = prevDay(d)) days.push(d);
     const all = await Promise.all(days.map((d) => store().get(`stats/${d}`, { type: 'json' })));
-    return { days: days.map((day, i) => ({ day, ...summarize(all[i]) })), bank: BANK.length, models: [...new Set(BANK.map((i) => i.model).filter(Boolean))] };
+    return { days: days.map((day, i) => ({ day, ...summarize(all[i]) })), bank: BANK.length, models: [...new Set(BANK.map((i) => i.model?.replace(/:free$/, '')).filter(Boolean))] };
   },
 
   async 'POST /checks'({ body, user }) {
@@ -186,7 +194,8 @@ const routes = {
 
   async 'GET /checks'({ user }) {
     const { blobs } = await store().list({ prefix: `mine/${user.uid}/` });
-    const checks = await Promise.all(blobs.map((b) => store().get(`checks/${b.key.split('/').pop()}`, { type: 'json' })));
+    const stored = await Promise.all(blobs.map((b) => store().get(`checks/${b.key.split('/').pop()}`, { type: 'json' })));
+    const checks = await Promise.all(stored.map((c) => (c ? reconcile(c).catch(() => c) : c)));
     return {
       needed: VOTES_NEEDED,
       checks: checks.filter(Boolean).sort((a, b) => b.created - a.created).map((c) => {
@@ -232,9 +241,17 @@ const routes = {
       return { status: rec.status };
     }
     const p = await getPayment(paymentId);
-    const check = await loadCheck(p.metadata?.checkId);
-    verify(p, user.uid, check);
-    if (check.status !== 'unpaid') throw new HttpError(409, 'This Human Check is already paid.');
+    const stored = await loadCheck(p.metadata?.checkId);
+    verify(p, user.uid, stored);
+    // One payment per check: an earlier signed payment is finished instead of charging again.
+    const check = stored.pendingPaymentId && stored.pendingPaymentId !== paymentId ? await reconcile(stored) : stored;
+    const paid = () => new HttpError(409, 'This Human Check is already paid.');
+    if (check.status !== 'unpaid') throw paid();
+    await update(`checks/${check.id}`, (c) => {
+      if (c.status !== 'unpaid') throw paid();
+      if (c.pendingPaymentId && ![paymentId, check.pendingPaymentId].includes(c.pendingPaymentId)) throw new HttpError(409, 'Another payment for this check is in progress.');
+      return { ...c, pendingPaymentId: paymentId };
+    });
     if (!p.status?.developer_approved) {
       const r = await pi(`/payments/${encodeURIComponent(paymentId)}/approve`, { method: 'POST' });
       if (!r.ok) throw new HttpError(502, 'Pi servers did not approve the payment. Please try again.');
@@ -254,21 +271,18 @@ const routes = {
     return finish(await getPayment(paymentId), body.txid, rec.checkId);
   },
 
-  // onIncompletePaymentFound(payment) runs during sign-in, before a session exists, so only the
-  // payment id is taken from the client and everything else is read from the Pi Platform API.
-  async 'POST /payments/incomplete'({ body }) {
+  // onIncompletePaymentFound(payment): the SDK reports a payment the user signed but this server never
+  // completed. The front end sends it after sign-in; only the payment id comes from the client.
+  async 'POST /payments/incomplete'({ body, user }) {
     const paymentId = id(body.paymentId, 'payment id');
     const p = await getPayment(paymentId);
-    if (p.transaction?.txid) return finish(p, p.transaction.txid, p.metadata?.checkId);
-    if (!p.status?.cancelled && !p.status?.user_cancelled) {
-      const r = await pi(`/payments/${encodeURIComponent(paymentId)}/cancel`, { method: 'POST' });
-      if (!r.ok) throw new HttpError(502, 'Pi servers did not cancel the payment. Please try again.');
-    }
-    return { status: 'cancelled' };
+    if (p.user_uid !== user.uid) throw new HttpError(403, 'This payment belongs to another user.');
+    if (!p.transaction?.txid) throw new HttpError(409, 'This payment was not signed, so there is nothing to complete.');
+    return finish(p, p.transaction.txid, p.metadata?.checkId);
   },
 };
 
-const PUBLIC = new Set(['POST /login', 'GET /stats', 'POST /payments/incomplete']);
+const PUBLIC = new Set(['POST /login', 'GET /stats']);
 
 export default async function handler(req) {
   const route = `${req.method} ${new URL(req.url).pathname.replace(/^\/api/, '')}`;

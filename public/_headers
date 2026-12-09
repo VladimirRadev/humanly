@@ -1,0 +1,8 @@
+# Netlify response headers; dev/server.mjs applies the same block, so tests run under this policy.
+# The Pi SDK loads from sdk.minepi.com, calls api.minepi.com, and talks by postMessage to the Pi host
+# page that frames the app (Pi Browser: app-cdn.minepi.com or <name>.pinet.com; sandbox.minepi.com).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://sdk.minepi.com; connect-src 'self' https://*.minepi.com https://*.pinet.com https://socialchain.app; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://*.minepi.com https://pinet.com https://*.pinet.com
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

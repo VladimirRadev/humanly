@@ -12,6 +12,7 @@ function h(tag, attrs, ...kids) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v; // CSSOM, allowed by the CSP (a style attribute is not)
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
@@ -59,9 +60,12 @@ function signIn() {
   return signingIn;
 }
 
-// A payment the user signed but the server never completed: let the server finish or cancel it.
+// A payment the user signed but the server never completed: the server finishes it once signed in.
+// The SDK calls this during authenticate(), so wait for the sign-in that is under way.
 function onIncompletePaymentFound(payment) {
-  api('POST', '/payments/incomplete', { paymentId: payment.identifier }).catch(() => {});
+  Promise.resolve().then(() => signingIn)
+    .then(() => api('POST', '/payments/incomplete', { paymentId: payment.identifier }))
+    .catch(() => {});
 }
 
 async function api(method, path, body, retried) {
@@ -76,6 +80,7 @@ async function api(method, path, body, retried) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && state.token && !retried) { // session expired: sign in again once
     state.token = null;
+    signingIn = null; // the finished sign-in promise must not be reused
     await signIn();
     return api(method, path, body, true);
   }
@@ -140,6 +145,7 @@ async function play(main) {
         area.replaceChildren(h('section', { class: `card feedback${r.correct ? '' : ' no'}` },
           h('p', {}, h('strong', {}, verdict)),
           h('p', {}, r.source),
+          r.url && h('p', { class: 'muted small' }, t('sourceAt', { url: r.url })),
           h('p', {}, r.n === 1 ? t('firstToAnswer') : t('pctRight', { pct: r.pct })),
           next));
         keys = { n: show };

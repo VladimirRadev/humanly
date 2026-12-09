@@ -29,7 +29,7 @@ test('today hides labels; one answer per item; score, streak and Human Index aft
   assert.equal(r.status, 200);
   assert.equal(r.body.correct, true);
   assert.equal(r.body.pct, 100);
-  assert.match(r.body.source, labels[first.id] === 'ai' ? /^AI: written by .+ on \d{4}-\d{2}-\d{2}$/ : /^Human: answer from the HC3 corpus/);
+  assert.match(r.body.source, labels[first.id] === 'ai' ? /^AI: written by .+ on \d{4}-\d{2}-\d{2}$/ : /^Human: (an answer by .+ on .+ \(Stack Exchange\), (20(0\d|1\d))|the Wikipedia article ".+" by Wikipedia contributors, via the HC3 corpus \(2023\)), CC BY-SA \d\.\d$/);
   assert.equal((await t.call('POST', '/answer', { itemId: first.id, guess: 'ai' }, dave)).status, 409);
   assert.equal((await t.call('POST', '/answer', { itemId: 'not-today', guess: 'ai' }, dave)).status, 400);
 
