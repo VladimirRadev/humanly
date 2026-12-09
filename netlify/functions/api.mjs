@@ -84,7 +84,7 @@ function lastDays(n) {
   return days;
 }
 
-// How verified humans voted on texts of known origin over the last 7 days: the yardstick for a Human Check.
+// How players voted on texts of known origin over the last 7 days: the yardstick for a Human Check.
 async function baseline() {
   const all = await Promise.all(lastDays(7).map((d) => store().get(`stats/${d}`, { type: 'json' })));
   const items = {};

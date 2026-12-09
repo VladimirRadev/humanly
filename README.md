@@ -1,7 +1,7 @@
 # Humanly: Real or AI?
 
-**A 2-minute daily game where Pi-verified humans decide whether 10 short texts were written by a person or by an AI,
-and a 1 Pi "Human Check" where 20 verified humans judge how human your own writing reads.**
+**A 2-minute daily game where Pioneers (Pi users) decide whether 10 short texts were written by a person or by an AI,
+and a 1 Pi "Human Check" where 20 Pioneers judge how human your own writing reads.**
 
 Built for Pi Next (Pi Network hackathon, 2026). Live: https://humanly-game.netlify.app (the daily round, streaks
 and Human Checks need Pi sign-in in the Pi Browser; the welcome page and a 3-text sample round work in any browser).
@@ -13,25 +13,26 @@ and Human Checks need Pi sign-in in the Pi Browser; the welcome page and a 3-tex
 ## Why it exists
 
 AI writing is everywhere, and people now worry that their own posts, bios and cover letters "sound like a bot".
-Pi has something no other network has at this scale: millions of KYC-verified humans. Humanly turns that into two
+Pi has something no other network has at this scale: one account per person and, by Pi's count, more than 18 million
+identity-verified (KYC) Pioneers. Humanly turns that crowd of real people into two
 things people use:
 
 1. **A daily game (free).** Every day at 00:00 UTC every player gets the same 10 texts: real answers people wrote
    on Stack Exchange and Wikipedia before ChatGPT existed, mixed with AI answers to the same questions at the same
-   length. Decide "Human" or "AI", see the truth, the original author, and how many verified humans got it right.
-   Streaks, a score ring, "better than X% of verified humans today", and a share card bring players back.
+   length. Decide "Human" or "AI", see the truth, the original author, and how many Pioneers got it right.
+   Streaks, a score ring, "better than X% of Pioneers today", and a share card bring players back.
 2. **Human Check (1 Pi).** Paste 60 to 600 characters of your own text. After a safety check you pay 1 Pi; your text
-   joins other players' bonus round and 20 verified humans vote. You watch the votes arrive and compare them with
+   joins other players' bonus round and 20 Pioneers vote. You watch the votes arrive and compare them with
    how real human texts and AI texts were judged that week.
 
-The **Human Index** page publishes how well verified humans tell human writing from AI writing, day by day.
+The **Human Index** page publishes how well Pioneers tell human writing from AI writing, day by day.
 
 ## Judges' guide: criterion by criterion
 
 | Pi Next criterion | Where to see it |
 |---|---|
 | Mainnet Listing Guidelines | Pi Authentication only (no other login); Pi payments only; no external links (sources are shown as plain text); minimal data (Pi uid, username, answers, Human Check texts); privacy policy and terms pages (`#/privacy`, `#/terms`); domain does not start with "pi"; no Pi logo or colours. |
-| Pi utility and ecosystem fit | Verified humans are the product: only Pi can promise that every vote and every Human Index answer comes from a real, unique person. The app sells a service for Pi (user-to-app payments); it never needs app-to-user payouts. |
+| Pi utility and ecosystem fit | Real people are the product: every vote and every Human Index answer is tied to one Pi account, on a network built on one account per person and KYC. The app sells a service for Pi (user-to-app payments); it never needs app-to-user payouts. |
 | Technical completeness and innovation | Full U2A payment flow with server-side approval and completion, recovery of lost completions, idempotent callbacks; per-day deterministic rounds; percentile and weekly baselines; 29 automated tests including an end-to-end run in headless Chrome with a mock Pi SDK. |
 | UI/UX, accessibility, navigation | One-thumb play with the answer bar pinned to the bottom, keyboard play (H, A, N), screen-reader announcements and focus management, text size and easy-read font toggles, WCAG AA colours, reduced motion, light and dark themes. |
 | Long-term utility | AI text keeps growing, so "does this read human?" keeps its value; the content bank holds 220 question pairs (217 in the daily rounds: a 42-day cycle in which no text repeats, then a reshuffle) and grows with new pairs. |
