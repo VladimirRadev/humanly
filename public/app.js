@@ -90,7 +90,7 @@ async function api(method, path, body, retried) {
 
 async function needSignIn(main) {
   if (state.token) return;
-  main.replaceChildren(h('p', { role: 'status' }, t('signingIn')));
+  main.replaceChildren(h('p', { role: 'status' }, t('signingIn')), !IN_PI && h('p', { class: 'card note' }, t('notInPi'), ' ', h('a', { href: '#/try' }, t('trySample'))));
   await signIn();
 }
 
@@ -105,28 +105,31 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-const choice = (guess, onclick) => h('button', { type: 'button', class: `big ${guess}`, onclick }, t(guess), h('kbd', { 'aria-hidden': 'true' }, guess === 'ai' ? 'A' : 'H'));
+const choice = (guess, onclick) => h('button', { type: 'button', class: `big ${guess}`, onclick },
+  h('span', { class: 'icon', 'aria-hidden': 'true' }, guess === 'ai' ? '\u{1F916}' : '\u{1F9D1}'), t(guess), h('kbd', { 'aria-hidden': 'true' }, guess === 'ai' ? 'A' : 'H'));
 
-// ---- Play ----
-async function play(main) {
-  await needSignIn(main);
-  const day = await api('GET', '/today');
-  const answers = { ...day.answers };
-  const nextIndex = () => day.items.findIndex((i) => !answers[i.id]);
-  const show = () => (nextIndex() === -1 ? end() : item(nextIndex()));
+// One round of texts, shared by the daily game and the sample round. `judge(item, guess)` returns
+// { correct, label, source, url, pct, n }; `done()` draws the end screen.
+function round(main, items, answers, judge, done, { title = t('whoWrote'), sample = false } = {}) {
+  const next = () => items.findIndex((i) => !answers[i.id]);
+  const show = () => (next() === -1 ? done() : item(next()));
+  const dots = () => h('ol', { class: 'dots', 'aria-hidden': 'true' }, items.map((i, k) => h('li', {
+    class: answers[i.id] ? (answers[i.id].correct ? 'right' : 'wrong') : k === next() ? 'now' : '',
+  })));
 
   function item(idx) {
-    const it = day.items[idx];
+    const it = items[idx];
     const choices = h('div', { class: 'choices', role: 'group', 'aria-label': t('whoWrote') }, choice('human', () => answer('human')), choice('ai', () => answer('ai')));
-    const area = h('div', {}, choices);
+    const bar = h('div', { class: 'actions' }, choices);
     main.replaceChildren(
-      h('h1', {}, t('whoWrote')),
-      h('section', { class: 'card', id: 'item', tabindex: '-1', 'aria-labelledby': 'progress' },
-        h('p', { id: 'progress', class: 'muted' }, t('progress', { n: idx + 1, total: day.items.length })),
+      h('h1', { class: 'sr-only' }, title),
+      dots(),
+      h('section', { class: 'card text', id: 'item', tabindex: '-1', 'aria-labelledby': 'progress' },
+        h('p', { id: 'progress', class: 'muted small' }, t('progress', { n: idx + 1, total: items.length })),
         it.question && h('p', { class: 'question' }, t('answerTo', { q: it.question })),
         h('blockquote', {}, it.text)),
-      area,
-      h('p', { class: 'muted' }, t('keyHint')),
+      bar,
+      h('p', { class: 'muted small hint' }, t('keyHint')),
     );
     keys = { h: () => answer('human'), a: () => answer('ai') };
     if (main.contains(document.activeElement) || document.activeElement === document.body) $('#item').focus(); // screen readers read the new text
@@ -137,67 +140,135 @@ async function play(main) {
       busy = true;
       choices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       try {
-        const r = await api('POST', '/answer', { itemId: it.id, guess });
+        const r = await judge(it, guess);
         answers[it.id] = r;
-        Object.assign(day, { score: r.score, done: r.done, streak: r.streak, humanIndex: r.humanIndex });
+        main.querySelector('.dots').replaceWith(dots());
         const verdict = `${r.correct ? t('correct') : t('wrong')} ${r.label === 'ai' ? t('wasAi') : t('wasHuman')}`;
-        const next = h('button', { type: 'button', class: 'big primary', onclick: show }, r.done ? t('seeResult') : t('next'), h('kbd', { 'aria-hidden': 'true' }, 'N'));
-        area.replaceChildren(h('section', { class: `card feedback${r.correct ? '' : ' no'}` },
-          h('p', {}, h('strong', {}, verdict)),
-          h('p', {}, r.source),
-          r.url && h('p', { class: 'muted small' }, t('sourceAt', { url: r.url })),
-          h('p', {}, r.n === 1 ? t('firstToAnswer') : t('pctRight', { pct: r.pct })),
-          next));
+        const last = next() === -1;
+        const go = h('button', { type: 'button', class: 'big primary', onclick: show }, last ? t('seeResult') : t('next'), h('kbd', { 'aria-hidden': 'true' }, 'N'));
+        bar.replaceChildren(h('section', { class: `feedback ${r.correct ? 'yes' : 'no'}` },
+          h('p', { class: 'verdict' }, h('span', { 'aria-hidden': 'true' }, r.correct ? '✔ ' : '✖ '), h('strong', {}, verdict)),
+          h('p', { class: 'small' }, r.source),
+          r.url && h('p', { class: 'muted small url' }, t('sourceAt', { url: r.url })),
+          sample ? h('p', { class: 'muted small' }, t('sampleNote'))
+            : r.n > 1 ? [h('p', { class: 'small' }, t('pctRight', { pct: r.pct })), h('div', { class: 'meter thin', 'aria-hidden': 'true' }, h('span', { style: `width:${r.pct}%` }))]
+              : h('p', { class: 'small' }, t('firstToAnswer')),
+          go));
         keys = { n: show };
-        next.focus();
+        go.focus();
         say(`${verdict} ${r.source}.`);
       } catch (e) {
         if (e.status === 409 || e.status === 400) return route(); // answered elsewhere, or a new day started
         busy = false;
         choices.querySelectorAll('button').forEach((b) => { b.disabled = false; });
         say(e.message);
-        area.append(h('p', { class: 'card alert', role: 'alert' }, e.message));
+        bar.append(h('p', { class: 'card alert', role: 'alert' }, e.message));
       }
     }
   }
-
-  function end() {
-    const squares = day.items.map((i) => (answers[i.id]?.correct ? '\u{1F7E9}' : '\u{1F7E5}')).join('');
-    const share = t('shareText', { day: day.day, score: day.score, squares });
-    const copyMsg = h('p', { role: 'status' });
-    const bonus = h('section', { 'aria-labelledby': 'bonus' });
-    main.replaceChildren(
-      h('h1', { id: 'done', tabindex: '-1' }, t('doneTitle')),
-      h('section', { class: 'card' },
-        h('p', { class: 'stat' }, `${day.score}/${day.items.length}`),
-        h('p', {}, t('score', { score: day.score, total: day.items.length })),
-        h('p', {}, day.streak === 1 ? t('streak1') : t('streak', { n: day.streak })),
-        day.humanIndex != null && h('p', {}, h('strong', {}, t('humanIndexToday', { pct: day.humanIndex }))),
-        h('p', { class: 'muted' }, t('humanIndexHelp')),
-        h('p', { class: 'muted' }, t('comeBack'))),
-      h('section', { class: 'card' },
-        h('pre', { class: 'share' }, share),
-        h('button', {
-          type: 'button', class: 'big primary',
-          onclick: () => navigator.clipboard.writeText(share).then(() => t('copied'), () => t('copyFailed')).then((m) => { copyMsg.textContent = m; }),
-        }, t('copyResult')),
-        copyMsg),
-      bonus,
-      h('section', { class: 'card' }, h('h2', {}, t('ctaTitle')), h('p', {}, t('ctaText')), h('a', { class: 'btn', href: '#/checks' }, t('ctaButton'))),
-    );
-    keys = {};
-    if (document.activeElement === document.body) $('#done').focus();
-    say(t('score', { score: day.score, total: day.items.length }));
-    loadBonus(bonus);
-  }
-
   show();
+}
+
+// ---- Welcome (first visit) and the sample round (no sign-in, any browser) ----
+const IN_PI = /PiBrowser/i.test(navigator.userAgent) || SANDBOX || !!window.Pi?.mock; // only decides the wording
+
+async function welcome(main) {
+  const play = () => { settings({ seen: true }); location.hash = '#/play'; };
+  main.replaceChildren(
+    h('section', { class: 'hero' },
+      h('img', { src: '/logo.svg', alt: '', width: 72, height: 72 }),
+      h('h1', {}, t('heroTitle')),
+      h('p', { class: 'lead' }, t('heroLead'))),
+    h('ol', { class: 'steps' }, t('steps').map(([icon, head, body]) => h('li', { class: 'card' }, h('span', { class: 'step-icon', 'aria-hidden': 'true' }, icon), h('div', {}, h('strong', {}, head), h('p', { class: 'muted small' }, body))))),
+    h('div', { class: 'cta' },
+      h('button', { type: 'button', class: 'big primary', onclick: play }, t('playToday')),
+      h('a', { class: 'btn secondary', href: '#/try' }, t('trySample'))),
+    !IN_PI && h('p', { class: 'card note' }, t('notInPi')),
+    h('p', { class: 'muted small center' }, t('trust')),
+  );
+}
+
+async function sample(main) {
+  const { items } = await api('GET', '/sample');
+  const answers = {};
+  round(main, items, answers, async (it, guess) => ({ correct: guess === it.label, label: it.label, source: it.source, url: it.url }), () => {
+    const score = items.filter((i) => answers[i.id].correct).length;
+    keys = {};
+    main.replaceChildren(
+      h('h1', { id: 'done', tabindex: '-1' }, t('sampleDone', { score, total: items.length })),
+      h('section', { class: 'card' }, h('p', {}, t('sampleThen')), !IN_PI && h('p', { class: 'muted' }, t('notInPi')),
+        h('div', { class: 'cta' }, h('a', { class: 'btn primary', href: '#/play' }, t('playToday')), h('a', { class: 'btn secondary', href: '#/about' }, t('navAbout'))))
+    );
+    $('#done').focus();
+    say(t('sampleDone', { score, total: items.length }));
+  }, { title: t('trySample'), sample: true });
+}
+
+// ---- Play ----
+async function play(main) {
+  settings({ seen: true });
+  await needSignIn(main);
+  const day = await api('GET', '/today');
+  const answers = { ...day.answers };
+  round(main, day.items, answers, async (it, guess) => {
+    const r = await api('POST', '/answer', { itemId: it.id, guess });
+    Object.assign(day, { score: r.score, done: r.done, streak: r.streak, humanIndex: r.humanIndex, beat: r.beat, finishers: r.finishers });
+    return r;
+  }, () => end(main, day, answers));
+}
+
+const RANKS = [[9, 'rank4'], [7, 'rank3'], [5, 'rank2'], [0, 'rank1']];
+function untilNextRound() {
+  const now = new Date();
+  const ms = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now;
+  return t('nextRound', { h: Math.floor(ms / 36e5), m: Math.floor((ms % 36e5) / 6e4) });
+}
+
+function end(main, day, answers) {
+  const total = day.items.length;
+  const squares = day.items.map((i) => (answers[i.id]?.correct ? '\u{1F7E9}' : '\u{1F7E5}')).join('');
+  const share = t('shareText', { day: day.day, score: day.score, squares });
+  const copyMsg = h('p', { role: 'status', class: 'small' });
+  const bonus = h('section', { 'aria-labelledby': 'bonus' });
+  const ring = h('div', { class: 'ring', 'aria-hidden': 'true' }, h('span', {}, `${day.score}/${total}`));
+  ring.style.setProperty('--p', String((100 * day.score) / total));
+  const countdown = h('p', { class: 'muted small' }, untilNextRound());
+  const timer = setInterval(() => { countdown.textContent = untilNextRound(); }, 30000);
+  cleanup.push(() => clearInterval(timer));
+  const shareIt = () => {
+    if (IN_PI && window.Pi?.openShareDialog && !window.Pi.mock) return window.Pi.openShareDialog(t('appName'), share);
+    navigator.clipboard.writeText(share).then(() => t('copied'), () => t('copyFailed')).then((m) => { copyMsg.textContent = m; });
+  };
+  main.replaceChildren(
+    h('h1', { id: 'done', tabindex: '-1' }, t('doneTitle')),
+    h('section', { class: 'card result' },
+      ring,
+      h('div', {},
+        h('p', { class: 'rank' }, t(RANKS.find(([min]) => day.score >= min)[1])),
+        h('p', {}, t('score', { score: day.score, total })),
+        day.beat != null ? h('p', {}, h('strong', {}, t('beat', { pct: day.beat, n: day.finishers - 1 }))) : h('p', { class: 'small' }, t('firstFinisher')),
+        h('p', {}, h('span', { 'aria-hidden': 'true' }, '\u{1F525} '), day.streak === 1 ? t('streak1') : t('streak', { n: day.streak })))),
+    h('section', { class: 'card' },
+      day.humanIndex != null && h('p', {}, h('strong', {}, t('humanIndexToday', { pct: day.humanIndex }))),
+      h('p', { class: 'muted small' }, t('humanIndexHelp')),
+      countdown),
+    h('section', { class: 'card' },
+      h('pre', { class: 'share' }, share),
+      h('button', { type: 'button', class: 'big primary', onclick: shareIt }, t('copyResult')),
+      copyMsg),
+    bonus,
+    h('section', { class: 'card cta-card' }, h('h2', {}, t('ctaTitle')), h('p', {}, t('ctaText')), h('a', { class: 'btn primary', href: '#/checks' }, t('ctaButton'))),
+  );
+  keys = {};
+  if (document.activeElement === document.body || main.contains(document.activeElement)) $('#done').focus();
+  say(t('score', { score: day.score, total }));
+  loadBonus(bonus);
 }
 
 async function loadBonus(sec) {
   sec.replaceChildren(h('h2', { id: 'bonus' }, t('bonusTitle')), h('p', { class: 'muted' }, t('bonusIntro')));
   const { checks } = await api('GET', '/bonus').catch(() => ({ checks: [] }));
-  if (!checks.length) return sec.append(h('p', {}, t('bonusNone')));
+  if (!checks.length) return sec.append(h('p', { class: 'card muted' }, t('bonusNone')));
   const pending = [];
   for (const c of checks) {
     const row = h('div', { class: 'choices' });
@@ -238,15 +309,18 @@ async function checks(main) {
   await needSignIn(main);
   const text = h('textarea', { id: 'text', maxlength: '600', required: true, 'aria-describedby': 'rules count' });
   const count = h('p', { id: 'count', class: 'muted' }, t('charCount', { n: 0 }));
-  text.addEventListener('input', () => { count.textContent = t('charCount', { n: text.value.length }); });
+  text.addEventListener('input', () => {
+    count.textContent = t('charCount', { n: text.value.length });
+    count.classList.toggle('warn', text.value.length > 0 && text.value.trim().length < 60);
+  });
   const status = h('p', { role: 'status' });
   const submit = h('button', { type: 'submit', class: 'big primary' }, t('checkAndPay'));
   const list = h('div', { id: 'list' });
   let shown = '';
 
   async function refresh() {
-    const { checks: mine, needed } = await api('GET', '/checks');
-    const key = JSON.stringify(mine);
+    const { checks: mine, needed, baseline } = await api('GET', '/checks');
+    const key = JSON.stringify([mine, baseline]);
     if (key === shown) return;
     shown = key;
     list.replaceChildren(...(mine.length ? mine.map((c) => {
@@ -258,7 +332,8 @@ async function checks(main) {
           h('div', { class: 'meter', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.min(100, (100 * c.total) / needed)}%` })),
           h('p', {}, t('votes', { n: c.total, needed })),
         ],
-        c.total > 0 && h('p', {}, t('readsHuman', { pct: Math.round((100 * c.human) / c.total), human: c.human, ai: c.ai })),
+        c.total > 0 && h('p', { class: c.status === 'done' ? 'result-line' : '' }, t('readsHuman', { pct: Math.round((100 * c.human) / c.total), human: c.human, ai: c.ai })),
+        c.total > 0 && baseline?.human != null && baseline.ai != null && h('p', { class: 'muted small' }, t('baseline', baseline)),
         c.status === 'unpaid' && h('button', { type: 'button', class: 'big primary', onclick: () => payFor(c.id, note).then(refresh) }, t('payNow')),
         note);
     }) : [h('p', {}, t('noChecks'))]));
@@ -284,7 +359,9 @@ async function checks(main) {
     },
   }, h('label', { for: 'text' }, t('yourText')), text, count, h('p', { id: 'rules', class: 'muted' }, t('checksRules')), submit, status);
 
-  main.replaceChildren(h('h1', {}, t('checksTitle')), h('p', {}, t('checksIntro')), form,
+  main.replaceChildren(h('h1', {}, t('checksTitle')), h('p', { class: 'lead' }, t('checksIntro')),
+    h('ol', { class: 'steps compact' }, t('checkSteps').map(([icon, body]) => h('li', {}, h('span', { class: 'step-icon', 'aria-hidden': 'true' }, icon), h('span', {}, body)))),
+    form,
     h('h2', {}, t('myChecks')), h('p', { class: 'muted' }, t('autoRefresh')), list);
   await refresh();
   const timer = setInterval(() => refresh().catch(() => {}), 10000);
@@ -292,26 +369,31 @@ async function checks(main) {
 }
 
 // ---- Human Index ----
+// One hue for magnitude, every value printed as text next to its bar; the table is the accessible view.
+const bar = (label, pct) => h('div', { class: 'barrow' }, h('span', {}, label), h('span', { class: 'meter', 'aria-hidden': 'true', title: `${pct}%` }, h('span', { style: `width:${pct}%` })), h('strong', {}, `${pct}%`));
+
 async function humanIndex(main) {
   const s = await api('GET', '/stats');
   const [today] = s.days;
   const days = s.days.filter((d) => d.answers > 0);
   main.replaceChildren(
     h('h1', {}, t('indexTitle')),
-    h('p', {}, t('indexIntro')),
+    h('p', { class: 'lead' }, t('indexIntro')),
     h('section', { class: 'card' },
       h('h2', {}, t('indexToday')),
       today.humanIndex == null ? h('p', {}, t('indexNoData')) : [
         h('p', { class: 'stat' }, `${today.humanIndex}%`),
-        h('p', {}, `${t('players')}: ${today.players}`),
-        today.aiSpotted != null && h('p', {}, `${t('aiSpotted')}: ${today.aiSpotted}%`),
-        today.humansRecognized != null && h('p', {}, `${t('humansRecognized')}: ${today.humansRecognized}%`),
+        h('p', { class: 'muted small' }, t('indexPlayers', { n: today.players, answers: today.answers })),
+        today.aiSpotted != null && bar(t('aiSpotted'), today.aiSpotted),
+        today.humansRecognized != null && bar(t('humansRecognized'), today.humansRecognized),
       ]),
     days.length > 0 && h('section', { class: 'card' },
       h('h2', {}, t('last14')),
       h('table', {},
         h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('day')), h('th', { scope: 'col', class: 'num' }, t('players')), h('th', { scope: 'col', class: 'num' }, t('indexTitle')))),
-        h('tbody', {}, days.map((d) => h('tr', {}, h('td', {}, d.day), h('td', { class: 'num' }, d.players), h('td', { class: 'num' }, `${d.humanIndex}%`)))))),
+        h('tbody', {}, days.map((d) => h('tr', {}, h('td', {}, d.day), h('td', { class: 'num' }, d.players),
+          h('td', { class: 'num' }, h('span', { class: 'meter inline', 'aria-hidden': 'true' }, h('span', { style: `width:${d.humanIndex}%` })), ` ${d.humanIndex}%`)))))),
+    h('p', { class: 'muted small' }, t('indexWhy')),
   );
 }
 
@@ -327,7 +409,7 @@ async function about(main) {
 const page = (title, body) => async (main) => main.replaceChildren(h('h1', {}, t(title)), ...paragraphs(t(body)));
 
 // ---- Router ----
-const PAGES = { play, checks, index: humanIndex, about, privacy: page('privacyTitle', 'privacy'), terms: page('termsTitle', 'terms') };
+const PAGES = { welcome, try: sample, play, checks, index: humanIndex, about, privacy: page('privacyTitle', 'privacy'), terms: page('termsTitle', 'terms') };
 const NAV = [['play', 'navPlay'], ['checks', 'navChecks'], ['index', 'navIndex'], ['about', 'navAbout']];
 let cleanup = [];
 
@@ -336,7 +418,7 @@ function route() {
   cleanup = [];
   keys = {};
   const name = (/^#\/(\w+)/.exec(location.hash) || [])[1];
-  const current = PAGES[name] ? name : 'play';
+  const current = PAGES[name] ? name : settings().seen ? 'play' : 'welcome';
   document.querySelectorAll('nav a').forEach((a) => {
     if (a.dataset.page === current) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -346,7 +428,8 @@ function route() {
   PAGES[current](main).catch((e) => {
     main.replaceChildren(h('section', { class: 'card alert', role: 'alert' },
       h('p', {}, e.message || t('error')),
-      h('button', { type: 'button', class: 'big primary', onclick: route }, t('tryAgain'))));
+      h('div', { class: 'cta' }, h('button', { type: 'button', class: 'big primary', onclick: route }, t('tryAgain')),
+        current !== 'try' && h('a', { class: 'btn secondary', href: '#/try' }, t('trySample')))));
   });
 }
 
@@ -356,7 +439,9 @@ function boot() {
   $('#skip').textContent = t('skip');
   $('#skip').addEventListener('click', (e) => { e.preventDefault(); $('#main').focus(); });
   $('#size').setAttribute('aria-label', t('textBigger'));
-  $('#font').textContent = t('easyFont');
+  $('#font').setAttribute('aria-label', t('easyFont'));
+  $('#font').title = t('easyFont');
+  $('#size').title = t('textBigger');
   $('#nav').replaceChildren(...NAV.map(([p, k]) => h('li', {}, h('a', { href: `#/${p}`, 'data-page': p }, t(k)))));
   $('#foot').replaceChildren(...[['about', 'navAbout'], ['privacy', 'navPrivacy'], ['terms', 'navTerms']].map(([p, k]) => h('li', {}, h('a', { href: `#/${p}` }, t(k)))));
   const s = settings();

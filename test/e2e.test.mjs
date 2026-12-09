@@ -127,6 +127,16 @@ test('mock Pi end to end: play 10 with the keyboard, buy a Human Check, get 20 v
   // 6. The Human Index page shows today's numbers.
   await js(`location.hash = '#/index'`);
   await waitFor(`/\\d+%/.test(document.querySelector('.stat')?.textContent || '')`, 'human index');
+  // 7. The sample round works without the daily round's sign-in state and ends with a score.
+  await js(`location.hash = '#/try'`);
+  for (let i = 1; i <= 3; i++) {
+    await waitFor(`document.querySelector('#progress')?.textContent === 'Text ${i} of 3'`, `sample ${i}`);
+    await key('a');
+    await waitFor(`!!document.querySelector('.feedback')`, `sample feedback ${i}`);
+    await key('n');
+  }
+  await waitFor(`/^You got [0-3] of 3$/.test(document.querySelector('h1')?.textContent || '')`, 'sample result');
+
   assert.deepEqual(await js('window.__csp'), []);
   assert.deepEqual(errors, []);
 });

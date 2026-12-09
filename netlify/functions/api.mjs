@@ -16,6 +16,14 @@ const MEMO = 'Human Check';
 const VOTES_NEEDED = 20;
 const CHECKS_PER_DAY = 5; // each new check costs one moderation call on a rate-limited free model
 const BY_ID = new Map(BANK.map((i) => [i.id, i]));
+// Three fixed texts anyone can try without signing in (PiNet visitors, judges): one question each from
+// three sites, AI / human / AI. They are kept out of the daily rounds.
+const SAMPLE = ['cooking', 'pets', 'travel'].map((site, i) => {
+  const qid = BANK.filter((b) => b.source === `stackexchange/${site}`).map((b) => b.qid).sort()[0];
+  return BANK.find((b) => b.qid === qid && b.label === (i === 1 ? 'human' : 'ai'));
+});
+const SAMPLE_QIDS = new Set(SAMPLE.map((i) => i.qid));
+const DAILY = BANK.filter((i) => !SAMPLE_QIDS.has(i.qid));
 
 const store = () => getStore({ name: 'humanly', consistency: 'strong' });
 const ID = /^[\w-]{1,128}$/;
@@ -37,6 +45,13 @@ async function update(key, fn) {
 }
 
 const pct = (c, n) => (n ? Math.round((100 * c) / n) : null);
+// "Better than X% of the other players who finished today"; null while nobody else has finished.
+function beat(stats, score) {
+  const scores = stats?.scores || [];
+  const finishers = scores.reduce((a, b) => a + b, 0);
+  const lower = scores.slice(0, score).reduce((a, b) => a + b, 0);
+  return { beat: finishers > 1 ? pct(lower, finishers - 1) : null, finishers };
+}
 const liveStreak = (u, day) => (u?.lastDone === day || u?.lastDone === prevDay(day) ? u.streak : 0);
 
 function summarize(stats) {
@@ -61,6 +76,21 @@ function reveal(item, guess, stats) {
     pct: pct(c, n),
     n,
   };
+}
+
+function lastDays(n) {
+  const days = [];
+  for (let d = today(), i = 0; i < n; i++, d = prevDay(d)) days.push(d);
+  return days;
+}
+
+// How verified humans voted on texts of known origin over the last 7 days: the yardstick for a Human Check.
+async function baseline() {
+  const all = await Promise.all(lastDays(7).map((d) => store().get(`stats/${d}`, { type: 'json' })));
+  const items = {};
+  for (const s of all) for (const [k, [n, c]] of Object.entries(s?.items || {})) items[k] = [(items[k]?.[0] || 0) + n, (items[k]?.[1] || 0) + c];
+  const { humansRecognized, aiSpotted } = summarize({ items });
+  return { human: humansRecognized, ai: aiSpotted == null ? null : 100 - aiSpotted };
 }
 
 // ---- Pi Platform API ----
@@ -134,7 +164,7 @@ const routes = {
 
   async 'GET /today'({ user }) {
     const day = today();
-    const items = dailyItems(BANK, day);
+    const items = dailyItems(DAILY, day);
     const [rec, stats, u] = await Promise.all(['days/' + day + '/' + user.uid, 'stats/' + day, 'users/' + user.uid].map((k) => store().get(k, { type: 'json' })));
     const answers = Object.fromEntries(items.filter((i) => rec?.answers?.[i.id]).map((i) => [i.id, reveal(i, rec.answers[i.id], stats)]));
     const score = scoreDay(items, rec);
@@ -146,12 +176,13 @@ const routes = {
       done: score.done,
       streak: liveStreak(u, day),
       humanIndex: score.done ? summarize(stats).humanIndex : null,
+      ...(score.done && beat(stats, score.correct)),
     };
   },
 
   async 'POST /answer'({ body, user }) {
     const day = today();
-    const items = dailyItems(BANK, day);
+    const items = dailyItems(DAILY, day);
     let first = false;
     const rec = await update(`days/${day}/${user.uid}`, (r) => {
       first = !Object.keys(r?.answers || {}).length;
@@ -159,18 +190,23 @@ const routes = {
     });
     const item = BY_ID.get(body.itemId);
     const correct = body.guess === item.label;
+    const score = scoreDay(items, rec); // done only on the answer that completes the round
     const stats = await update(`stats/${day}`, (s = { players: 0, items: {} }) => {
       const [n, c] = s.items[item.id] || [0, 0];
-      return { ...s, players: s.players + (first ? 1 : 0), items: { ...s.items, [item.id]: [n + 1, c + (correct ? 1 : 0)] } };
+      const scores = [...(s.scores || Array(11).fill(0))];
+      if (score.done) scores[score.correct]++;
+      return { ...s, players: s.players + (first ? 1 : 0), items: { ...s.items, [item.id]: [n + 1, c + (correct ? 1 : 0)] }, scores };
     });
-    const score = scoreDay(items, rec);
     const u = score.done ? await update(`users/${user.uid}`, (u = {}) => nextStreak(u, day)) : await store().get(`users/${user.uid}`, { type: 'json' });
-    return { ...reveal(item, body.guess, stats), score: score.correct, answered: score.answered, done: score.done, streak: liveStreak(u, day), humanIndex: score.done ? summarize(stats).humanIndex : null };
+    return { ...reveal(item, body.guess, stats), score: score.correct, answered: score.answered, done: score.done, streak: liveStreak(u, day), humanIndex: score.done ? summarize(stats).humanIndex : null, ...(score.done && beat(stats, score.correct)) };
+  },
+
+  async 'GET /sample'() {
+    return { items: SAMPLE.map((i) => { const { label, source, url } = reveal(i, null, null); return { id: i.id, question: i.question, text: i.text, label, source, url }; }) };
   },
 
   async 'GET /stats'() {
-    const days = [];
-    for (let d = today(), i = 0; i < 14; i++, d = prevDay(d)) days.push(d);
+    const days = lastDays(14);
     const all = await Promise.all(days.map((d) => store().get(`stats/${d}`, { type: 'json' })));
     return { days: days.map((day, i) => ({ day, ...summarize(all[i]) })), bank: BANK.length, models: [...new Set(BANK.map((i) => i.model?.replace(/:free$/, '')).filter(Boolean))] };
   },
@@ -198,6 +234,7 @@ const routes = {
     const checks = await Promise.all(stored.map((c) => (c ? reconcile(c).catch(() => c) : c)));
     return {
       needed: VOTES_NEEDED,
+      baseline: await baseline(),
       checks: checks.filter(Boolean).sort((a, b) => b.created - a.created).map((c) => {
         const votes = Object.values(c.votes);
         const human = votes.filter((v) => v === 'human').length;
@@ -282,7 +319,7 @@ const routes = {
   },
 };
 
-const PUBLIC = new Set(['POST /login', 'GET /stats']);
+const PUBLIC = new Set(['POST /login', 'GET /stats', 'GET /sample']);
 
 export default async function handler(req) {
   const route = `${req.method} ${new URL(req.url).pathname.replace(/^\/api/, '')}`;
