@@ -3,7 +3,9 @@
 **A 2-minute daily game where Pioneers (Pi users) decide whether 10 short texts were written by a person or by an AI,
 and a 1 Pi "Human Check" where 20 Pioneers judge how human your own writing reads.**
 
-Built for Pi Next (Pi Network hackathon, 2026). Live: https://humanly-game.netlify.app (the daily round, streaks
+Built for Pi Next (Pi Network hackathon, 2026). Demo video (2:49): https://youtu.be/2QNALzPjwew
+
+Live: https://humanly-game.netlify.app (the daily round, streaks
 and Human Checks need Pi sign-in in the Pi Browser; the welcome page and a 3-text sample round work in any browser).
 
 | Welcome | Play | Feedback | Result | Human Check | Human Index |
